@@ -1,113 +1,103 @@
-/**
- * Script for Popup.html
+/*
+ * Script for Popup.html (Cross-Browser)
  */
 
-/***********[START] : FUNCTIONS ************* */
+// --- Constants ---
+const STORAGE_ACCESS_TOKEN_KEY = "apexSandboxGithub_accessToken";
+const STORAGE_USER_DETAILS_KEY = "apexSandboxGithub_userGithubDetails";
 
-function storeOriginalURL() {
-  chrome.tabs.query({ currentWindow: true, active: true }, function (tabs) {
-    let originalURL = tabs[0].url;
-    if (
-      originalURL == undefined ||
-      originalURL == null ||
-      !originalURL.includes("apexsandbox.io")
-    ) {
-      originalURL = "https://www.apexsandbox.io/";
-    }
-    chrome.storage.local.set(
-      { apexsandboxgithub_originalURLRedirect: originalURL },
-      () => {
-        oAuth2.begin();
+// --- DOM Elements ---
+const authModeDiv = document.getElementById("auth_mode");
+const commitModeDiv = document.getElementById("commit_mode");
+const authenticateButton = document.getElementById("authenticate");
+const logoutButton = document.getElementById("logout");
+const userDetailsDiv = document.getElementById("githubUserName");
+
+/**
+ * Safely creates a paragraph with a link.
+ * @param {string} label - The text label for the link.
+ * @param {string} url - The URL for the link's href attribute.
+ * @param {string} textPrefix - Text to appear before the link.
+ * @returns {HTMLParagraphElement}
+ */
+const createLinkedParagraph = (label, url, textPrefix) => {
+  const p = document.createElement("p");
+  p.className = "githubDetails slds-text-body_small";
+  p.textContent = `${textPrefix} `;
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.textContent = label;
+  a.target = "_blank"; // Open in new tab
+
+  p.appendChild(a);
+  return p;
+};
+
+/**
+ * Updates the popup UI based on authentication status.
+ * @param {boolean} isLoggedIn - Is the user logged in?
+ * @param {object|null} userDetails - User details from storage.
+ */
+const updatePopupUI = (isLoggedIn, userDetails) => {
+  authModeDiv.style.display = isLoggedIn ? "none" : "block";
+  commitModeDiv.style.display = isLoggedIn ? "block" : "none";
+
+  // Clear previous details
+  userDetailsDiv.innerHTML = "";
+
+  if (isLoggedIn && userDetails) {
+    const userP = createLinkedParagraph(userDetails.githubUserName, userDetails.githubUserURL, "GitHub User:");
+    const repoP = createLinkedParagraph("ApexSync Repo", userDetails.repoURL, "Sync Repository:");
+    userDetailsDiv.append(userP, repoP);
+  }
+};
+
+/**
+ * Initiates the GitHub authentication flow.
+ */
+const handleAuthenticate = () => {
+  if (typeof oAuth2 !== 'undefined') {
+    oAuth2.begin();
+    window.close();
+  } else {
+    console.error("oAuth2 object not found.");
+  }
+};
+
+/**
+ * Handles the logout process.
+ */
+const handleLogout = () => {
+  browser.storage.local.remove([STORAGE_ACCESS_TOKEN_KEY, STORAGE_USER_DETAILS_KEY, "apexSandboxGithub_shaList"])
+    .then(() => {
+      updatePopupUI(false, null);
+      return browser.tabs.query({ active: true, currentWindow: true });
+    })
+    .then(tabs => {
+      if (tabs[0]?.id && tabs[0].url?.includes("apexsandbox.io")) {
+        return browser.tabs.sendMessage(tabs[0].id, { message: "logoutGithub" });
       }
-    );
-  });
-}
+    })
+    .catch(error => console.warn("Could not send logout message:", error.message));
+};
 
 /**
- * Store the orginial url for redirecting after authorization.
- * Begin the Authenication.
+ * Initializes the popup.
  */
-function authorizedGithub() {
-  storeOriginalURL();
-}
+const initializePopup = async () => {
+  authenticateButton.addEventListener("click", handleAuthenticate);
+  logoutButton.addEventListener("click", handleLogout);
 
-/**
- * Logout from Github
- */
-function logoutGithub() {
-  chrome.storage.local.set({ apexSandboxGithub_accessToken: null }, () => {
-    document.querySelector("#auth_mode").style.display = "block";
-    document.querySelector("#commit_mode").style.display = "none";
-    console.log("GithHub Logout successfully.");
-    let tabURL ='https://www.apexsandbox.io/';
-    chrome.tabs.query({ currentWindow: true, active: true }, function (tabs) {
-      tabURL = tabs[0].url;
-      chrome.tabs.create({ url: tabURL, active: true }); 
-      chrome.tabs.remove(tabs[0]?.id);
-    });
-    // creates new tab
-      
-  });
-}
-
-function setGithubUserDetailsOnPopup(userDetails) {
-  let details = "";
-  if (userDetails && userDetails.githubUserURL && userDetails.githubUserName) {
-    details =
-      "<p class='githubDetails' >Github Username: <a target='_blank' class='userDetails' href='";
-    details += userDetails.githubUserURL;
-    details += "'>";
-    details += userDetails.githubUserName;
-    details += "</a></p>";
+  try {
+    const result = await browser.storage.local.get([STORAGE_ACCESS_TOKEN_KEY, STORAGE_USER_DETAILS_KEY]);
+    const accessToken = result[STORAGE_ACCESS_TOKEN_KEY];
+    const userDetails = result[STORAGE_USER_DETAILS_KEY];
+    updatePopupUI(!!accessToken, userDetails);
+  } catch (error) {
+    console.error("Error getting initial auth state:", error);
+    updatePopupUI(false, null);
   }
-  if (userDetails && userDetails.repoURL) {
-    details +=
-      "<p class='githubDetails'>Github Repository: <a target='_blank' class='userDetails' href='";
-    details += userDetails.repoURL;
-    details += "'> ApexSandbox.io Solutions</a></p>";
-  }
-  document.querySelector("#githubUserName").innerHTML = details;
-}
+};
 
-/***********[END] : FUNCTIONS ************* */
-
-/***********[START] : CODE Execution ************* */
-
-// Initially commitMode is disabled.
-let commitMode = document.querySelector("#commit_mode");
-if (commitMode) {
-  commitMode.style.display = "none";
-}
-
-//Logout
-let logout = document.getElementById("logout");
-if (logout) {
-  logout.addEventListener("click", logoutGithub);
-}
-
-//Attached EventListener on Authenticate Github button on popup
-let authorizedButton = document.getElementById("authenticate");
-if (authorizedButton) {
-  authorizedButton.addEventListener("click", authorizedGithub);
-}
-
-//Check the access_Token and display accordingly.
-chrome.storage.local.get("apexSandboxGithub_accessToken", function (result) {
-  if (result && result.apexSandboxGithub_accessToken) {
-    document.querySelector("#auth_mode").style.display = "none";
-    document.querySelector("#commit_mode").style.display = "block";
-  }
-});
-
-// Get githubUserDetails to display on Popup.html
-chrome.storage.local.get(
-  "apexSandboxGithub_userGithubDetails",
-  function (result) {
-    if (result && result.apexSandboxGithub_userGithubDetails) {
-      let userDetails = result.apexSandboxGithub_userGithubDetails;
-      setGithubUserDetailsOnPopup(userDetails);
-    }
-  }
-);
-
-/***********[END] : CODE Execution ************* */
+document.addEventListener("DOMContentLoaded", initializePopup);

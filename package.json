@@ -1,0 +1,15 @@
+{
+  "name": "apexsync",
+  "version": "1.0.0",
+  "description": "Automatically sync your [ApexSandbox.io](https://www.apexsandbox.io/) solutions to GitHub.",
+  "main": "foreground.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "webextension-polyfill": "^0.12.0"
+  }
+}

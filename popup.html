@@ -4,10 +4,10 @@
 <head>
     <meta charset="UTF-8">
     <link rel="stylesheet" href="/assets/css/salesforce-lightning-design-system.css">
-    <link rel="stylesheet" href="./assets/css/popup.css" />
+    <link rel="stylesheet" href="/assets/css/popup.css" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
+    <title>ApexSync</title>
 </head>
 
 <body>
@@ -32,7 +32,7 @@
         </div>
 
         <!-- Commit mode -->
-        <div id="commit_mode">
+        <div id="commit_mode" style="display:none;">
             <p class="onboarding"></p>
             <br />
             <span>&#9989;</span> Your GitHub account is connected.
@@ -56,8 +56,9 @@
                     style="color: #f37171"> here</strong> </a>
         </p>
     </footer>
-    <script src="./assets/scripts/oauth2.js"></script>
-    <script src="./assets/scripts/popup.js"></script>
+    <script src="/node_modules/webextension-polyfill/dist/browser-polyfill.min.js"></script>
+    <script src="/assets/scripts/oauth2.js"></script>
+    <script src="/assets/scripts/popup.js"></script>
 
 </body>
 

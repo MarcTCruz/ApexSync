@@ -1,47 +1,31 @@
-/**
- *Description: Github OAuth URL creation and redirect
- * 
+/*
+ * Description: Github OAuth URL creation and redirect initiation (Cross-Browser).
  */
 
+const GITHUB_AUTHORIZATION_URL = "https://github.com/login/oauth/authorize";
+const GITHUB_CLIENT_ID = "b830fb461abeb9e53a57";
+const GITHUB_REDIRECT_URL = "https://github.com/";
+const GITHUB_SCOPES = ["repo", "user"];
+const STORAGE_PIPE_KEY = "apexSandboxGithub_pipe";
+
 const oAuth2 = {
-
   /**
-   * Constants params.
-  */
-  init() {
-    this.ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
-    this.AUTHORIZATION_URL = "https://github.com/login/oauth/authorize";
-    this.CLIENT_ID = "b830fb461abeb9e53a57";
-    this.CLIENT_SECRET = "c6ec8aa4c160ff7c8bd45c7819629c1e0629ca1b";
-    this.REDIRECT_URL = "https://github.com/";
-    this.SCOPES = ["public_repo"];
-  },
-
-  /**
-   * Begin the Authenication process.
+   * Begins the Authentication process.
    */
-  begin() {
-   
-    this.init(); // secure token params.
+  begin: () => {
+    const encodedRedirectUri = encodeURIComponent(GITHUB_REDIRECT_URL);
+    const encodedScopes = encodeURIComponent(GITHUB_SCOPES.join(" "));
+    const state = Math.random().toString(36).substring(2, 15);
 
-    let githubOAuthURL = `${this.AUTHORIZATION_URL}?client_id=${this.CLIENT_ID}&redirect_uri${this.REDIRECT_URL}&scope=`;
+    const githubOAuthURL = `${GITHUB_AUTHORIZATION_URL}?client_id=${GITHUB_CLIENT_ID}&redirect_uri=${encodedRedirectUri}&scope=${encodedScopes}&state=${state}`;
 
-    for (let i = 0; i < this.SCOPES.length; i += 1) {
-      githubOAuthURL += this.SCOPES[i];
-    }
-    
-   // Open the pipe temporarily for authenication and close it with authenication process it completed.
-   chrome.storage.local.set({ apexSandboxGithub_pipe: true }, () => {
-  
-    // Closed the current tab 
-    chrome.tabs.query({ currentWindow: true, active: true }, function (tabs) {
-      chrome.tabs.remove(tabs[0].id);
-    });
-
-    //open the OAuth Github URL for Authenication code and access token.
-    chrome.tabs.create({ url:githubOAuthURL, active: true }, function () {
-      window.close();
-    });
-  });
+    browser.storage.local.set({ [STORAGE_PIPE_KEY]: true })
+      .then(() => {
+        return browser.tabs.update({ url: githubOAuthURL });
+      })
+      .catch(error => {
+        console.error("Error starting GitHub auth flow:", error);
+        browser.storage.local.remove(STORAGE_PIPE_KEY);
+      });
   },
 };

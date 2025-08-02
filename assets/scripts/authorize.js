@@ -1,159 +1,144 @@
 /*
- * Description: File for authorization of github and processing access token.
+ * Description: File for authorization of github and processing access token (Cross-Browser).
+ * This script is injected by the manifest into the GitHub redirect URL.
  */
 
-/***********[START] : FUNCTIONS ************* */
+// --- Constants ---
+const GITHUB_ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
+const GITHUB_CLIENT_ID = "b830fb461abeb9e53a57";
+const GITHUB_CLIENT_SECRET = "c6ec8aa4c160ff7c8bd45c7819629c1e0629ca1b"; // Be cautious with secrets
+const GITHUB_USER_API = "https://api.github.com/user";
+const STORAGE_ACCESS_TOKEN_KEY = "apexSandboxGithub_accessToken";
+const STORAGE_USER_DETAILS_KEY = "apexSandboxGithub_userGithubDetails";
+const STORAGE_PIPE_KEY = "apexSandboxGithub_pipe";
 
-//Constant Params
-function init() {
-  this.KEY = "apexSandboxGithub_accessToken";
-  this.ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
-  this.AUTHORIZATION_URL = "https://github.com/login/oauth/authorize";
-  this.CLIENT_ID = "b830fb461abeb9e53a57";
-  this.CLIENT_SECRET = "c6ec8aa4c160ff7c8bd45c7819629c1e0629ca1b";
-  this.REDIRECT_URL = "https://github.com/"; // for example, https://github.com
-  this.SCOPES = ["public_repo"];
-  this.GITHUB_USER_API = "https://api.github.com/user";
-}
-
-/*
- *Parse the github code from github url
+/**
+ * Sends a message to the background script to finalize the process.
+ * @param {boolean} isSuccess - Whether the authorization succeeded.
+ * @param {object|null} userData - User data from GitHub API if successful.
  */
-function parseAccessCode(url) {
-  if (url?.match(/\?error=(.+)/)) {
-    //Close the github tab if error occurred.
-    chrome.tabs.getCurrent(function (tab) {
-      chrome.tabs.remove(tab.id, function () {});
-    });
-  } else if (url?.match(/\?code=([\w\/\-]+)/) != null) {
-    //If code is present in github url - request for access token.
-    this.requestToken(url.match(/\?code=([\w\/\-]+)/)[1]);
+const sendAuthResultMessage = (isSuccess, userData = null) => {
+  const message = {
+    message: isSuccess ? 'github_oauth_success' : 'github_oauth_failed',
+    userData: userData
+  };
+  console.log("Sending message to background:", message);
+  browser.runtime.sendMessage(message)
+    .catch(error => console.warn(`Error sending message to background:`, error.message));
+};
+
+/**
+ * Stores GitHub user details in local storage.
+ * @param {object} userData - User data object from GitHub API.
+ */
+const storeGithubUserDetails = async (userData) => {
+  if (!userData?.login || !userData?.html_url) return;
+  const userDetails = {
+    repoURL: `${userData.html_url}/ApexSandbox.io-Solution`,
+    githubUserName: userData.login,
+    githubUserURL: userData.html_url,
+  };
+  try {
+    await browser.storage.local.set({ [STORAGE_USER_DETAILS_KEY]: userDetails });
+  } catch (error) {
+    console.error("Error storing GitHub user details:", error);
   }
-}
+};
 
-/*
- *  Request github access token
+/**
+ * Validates the access token by fetching user details from GitHub.
+ * @param {string} accessToken - The 'token <value>' string.
  */
+const validateTokenAndFinish = async (accessToken) => {
+  const fetchOptions = {
+    headers: {
+      Accept: "application/vnd.github.v3+json",
+      Authorization: accessToken,
+    },
+  };
 
-async function requestToken(githubUrlCode) {
-  const that = this;
+  try {
+    const response = await fetch(GITHUB_USER_API, fetchOptions);
+    if (!response.ok) throw new Error(`GitHub API request failed: ${response.status}`);
+    const userData = await response.json();
 
-  const data = new FormData();
-  data.append("client_id", this.CLIENT_ID);
-  data.append("client_secret", this.CLIENT_SECRET);
-  data.append("code", githubUrlCode);
+    if (userData?.login) {
+      await storeGithubUserDetails(userData);
+      await browser.storage.local.set({ [STORAGE_ACCESS_TOKEN_KEY]: accessToken });
+      sendAuthResultMessage(true, userData);
+    } else {
+      throw new Error("Invalid user data received from GitHub API.");
+    }
+  } catch (error) {
+    console.error("Error validating token:", error);
+    await browser.storage.local.remove(STORAGE_ACCESS_TOKEN_KEY);
+    sendAuthResultMessage(false);
+  }
+};
 
-  const plainFormData = Object.fromEntries(data.entries());
-  const formDataJsonString = JSON.stringify(plainFormData);
-
+/**
+ * Requests the GitHub access token.
+ * @param {string} githubCode - The authorization code from GitHub's redirect.
+ */
+const requestAccessToken = async (githubCode) => {
   const fetchOptions = {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json",
     },
-    body: formDataJsonString,
+    body: JSON.stringify({
+      client_id: GITHUB_CLIENT_ID,
+      client_secret: GITHUB_CLIENT_SECRET,
+      code: githubCode,
+    }),
   };
 
-  fetch(this.ACCESS_TOKEN_URL, fetchOptions)
-    .then((response) => response.json())
-    .then((data) => {
-     // console.log("Success:", JSON.stringify(data));
-      if (data?.access_token != undefined && data?.access_token != null) {
-        //Store the access token
-        chrome.storage.local.set({
-          apexSandboxGithub_accessToken: "token " + data.access_token,
-        });
-        // call the finish method.
-        this.finish("token " + data.access_token);
-      } else {
-        // Unable to access then token.
-        chrome.runtime.sendMessage({
-          closeWebPage: true,
-          isSuccess: false,
-        });
-      }
-    })
-    .catch((error) => {
-      console.error("Error:", error);
-    });
-}
+  try {
+    const response = await fetch(GITHUB_ACCESS_TOKEN_URL, fetchOptions);
+    if (!response.ok) throw new Error(`Token request failed: ${response.status}`);
+    const data = await response.json();
 
-/*
- * Store Github Details
- */
-
-function setGithubUserDetails(data) {
-  if (data && data.githubUserURL && data.githubUserName) {
-    let userDetails = {
-      repoURL: data?.html_url,
-      githubUserName: data.login,
-      githubUserURL: data?.html_url,
-    };
-
-    chrome.storage.local.set(
-      { apexSandboxGithub_userGithubDetails: userDetails },
-      () => {
-        console.log("Github Details Stored." + JSON.stringify(data));
-      }
-    );
-  }
-}
-
-/*
- * Validate the provided acess_token by fetching userdetails.
- */
-
-async function finish(access_token) {
-  // To validate user, load user object from GitHub.
-
-  const fetchOptions = {
-    method: "GET",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      Authorization: access_token,
-    },
-  };
-
-  fetch(this.GITHUB_USER_API, fetchOptions)
-    .then((response) => response.json())
-    .then((data) => {
-      //console.log("Get user Success:", data);
-      //save data.html_url for Github link
-
-      //alert(JSON.stringify(data));
-      if (data) {
-        setGithubUserDetails(data);
-        chrome.runtime.sendMessage({
-          closeWebPage: true,
-          isSuccess: true,
-          access_token,
-          data,
-          KEY: this.KEY,
-        });
-      }
-    })
-    .catch((error) => {
-      console.error("Error:", error);
-    });
-}
-
-/***********[END] : FUNCTIONS ************* */
-
-/***********[START] : CODE Execution ************* */
-
-this.init(); // load params.
-
-/* Check for open pipe */
-if (window.location.host === "github.com") {
-  const link = window.location.href;
-
-  chrome.storage.local.get("apexSandboxGithub_pipe", (data) => {
-    if (data && data.apexSandboxGithub_pipe) {
-      this.parseAccessCode(link);
+    if (data?.access_token) {
+      await validateTokenAndFinish(`token ${data.access_token}`);
+    } else {
+      throw new Error(`Access token not found in response.`);
     }
-  });
-}
+  } catch (error) {
+    console.error("Error requesting access token:", error);
+    sendAuthResultMessage(false);
+  }
+};
 
-/***********[END] : CODE Execution ************* */
+/**
+ * Parses the URL for 'code' or 'error' parameters.
+ * @param {string} urlString - The URL to parse.
+ */
+const parseUrlAndProcessCode = (urlString) => {
+  try {
+    const url = new URL(urlString);
+    const code = url.searchParams.get("code");
+    const error = url.searchParams.get("error");
+
+    if (error) {
+      console.error(`GitHub OAuth Error: ${error}`);
+      sendAuthResultMessage(false);
+      return;
+    }
+
+    if (code) {
+      requestAccessToken(code);
+    }
+  } catch (e) {
+    console.error("Error parsing URL:", e);
+    sendAuthResultMessage(false);
+  }
+};
+
+// --- Execution Logic ---
+browser.storage.local.get(STORAGE_PIPE_KEY).then(result => {
+  if (result[STORAGE_PIPE_KEY] === true) {
+    browser.storage.local.remove(STORAGE_PIPE_KEY);
+    parseUrlAndProcessCode(window.location.href);
+  }
+});

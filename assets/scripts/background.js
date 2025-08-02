@@ -1,88 +1,96 @@
 /*
- * Description: Background processing.
+ * Description: Background processing (Cross-Browser).
+ * Uses browser.* APIs via webextension-polyfill.
  */
 
-/***********[START] : FUNCTIONS ************* */
-
-function handleMessage(request) {
-  if (request && request.closeWebPage === true && request.isSuccess === true) {
-    // accessToken and username setting removed - checking.
-    setGithubUserDetails(request.data);
-    /* Close pipe */
-    chrome.storage.local.set({ apexSandboxGithub_pipe: false }, () => {
-      console.log("Closed pipe.");
-    });
-
-    chrome.tabs.query({ currentWindow: true, active: true }, function (tabs) {
-      chrome.tabs.remove(tabs[0]?.id);
-    });
-
-    /* Go to welcome page*/
-    const urlOnboarding = chrome.runtime.getURL("welcome.html");
-    // creates new tab
-    chrome.tabs.create({ url: urlOnboarding, active: true });
-  } else if (
-    request &&
-    request.closeWebPage === true &&
-    request.isSuccess === true
-  ) {
-    alert("Something went wrong while trying to authenticate your profile!");
-
-    chrome.tabs.query({ currentWindow: true, active: true }, function (tabs) {
-      chrome.tabs.remove(tabs[0].id);
-    });
-  }
+// For service workers, import the polyfill script.
+try {
+  importScripts('/node_modules/webextension-polyfill/dist/browser-polyfill.min.js');
+} catch (e) {
+  console.error('Failed to import browser-polyfill:', e);
 }
 
-function setGithubUserDetails(data) {
-  if (data?.html_url) {
-    let userDetails = {
-      repoURL: data?.html_url,
-      githubUserName: data.name,
-      githubUserURL: data?.owner?.html_url,
-    };
-    chrome.storage.local.set(
-      { apexSandboxGithub_userGithubDetails: userDetails },
-      () => {
-        // console.log("repo name stored" + JSON.stringify(data));
-      }
-    );
+
+/**
+ * Stores essential GitHub user details.
+ * @param {object} githubData - User data from GitHub API.
+ */
+const setGithubUserDetails = (githubData) => {
+  if (!githubData?.login || !githubData?.html_url) return;
+
+  const userDetails = {
+    repoURL: `${githubData.html_url}/ApexSandbox.io-Solution`,
+    githubUserName: githubData.login,
+    githubUserURL: githubData.html_url,
+  };
+
+  browser.storage.local.set({ apexSandboxGithub_userGithubDetails: userDetails })
+    .catch(error => console.error("Error storing GitHub user details:", error));
+};
+
+/**
+ * Handles messages from other extension parts.
+ */
+const handleMessage = (request, sender, sendResponse) => {
+  if (request?.message === 'github_oauth_success') {
+    setGithubUserDetails(request.userData);
+    if (sender?.tab?.id) {
+      browser.tabs.remove(sender.tab.id);
+    }
+    browser.tabs.create({ url: browser.runtime.getURL("welcome.html"), active: true });
+    browser.storage.local.remove("apexSandboxGithub_pipe");
+    return true;
   }
-}
 
-/***********[END] : FUNCTIONS ************* */
+  if (request?.message === 'github_oauth_failed') {
+    browser.notifications.create({
+      type: "basic",
+      iconUrl: browser.runtime.getURL("assets/icons/icon48.png"),
+      title: "ApexSync Auth Failed",
+      message: "Could not authenticate with GitHub. Please try again."
+    });
+    if (sender?.tab?.id) {
+      browser.tabs.remove(sender.tab.id);
+    }
+    browser.storage.local.remove("apexSandboxGithub_pipe");
+    return true;
+  }
 
-/***********[START] : CODE Execution ************* */
+  if (request?.message === 'logoutGithub') {
+    if (sender?.tab?.id && sender?.tab?.url) {
+      browser.tabs.reload(sender.tab.id);
+    }
+    return true;
+  }
+  return false;
+};
 
-// Add listner to chrome messages.
-chrome.runtime.onMessage.addListener(handleMessage);
+/**
+ * Injects content script and CSS into pages.
+ */
+const injectForegroundIfNeeded = (tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete' || !tab?.url?.startsWith("https://www.apexsandbox.io/problem/")) return;
+  if (tab.url.includes("/problem/edit") || tab.url.includes("/problem/create")) return;
 
-// listner to inject foreground.js to apexsandbox.io
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (
-    changeInfo.status === "complete" &&
-    /^http/.test(tab.url) &&
-    tab?.url?.includes("apexsandbox.io/problem") &&
-    !tab?.url?.includes("problem/edit") &&
-    !tab?.url?.includes("problem/create")
-  ) {
-    chrome.scripting
-      .insertCSS({
+  browser.scripting.insertCSS({
+    target: { tabId: tabId },
+    files: ["/assets/css/foreground_styles.css", "/assets/css/salesforce-lightning-design-system.css"],
+  })
+    .then(() => {
+      return browser.scripting.executeScript({
         target: { tabId: tabId },
-        files: ["./assets/css/foreground_styles.css"],
-      })
-      .then(() => {
-        console.log("INJECTED THE FOREGROUND STYLES.");
+        files: ["/node_modules/webextension-polyfill/dist/browser-polyfill.min.js", "/scripts/foreground.js"],
+      });
+    })
+    .catch((err) => console.error(`Failed to inject foreground script:`, err));
+};
 
-        chrome.scripting
-          .executeScript({
-            target: { tabId: tabId },
-            files: ["./foreground.js"],
-          })
-          .then(() => {
-            console.log("INJECTED THE FOREGROUND SCRIPT.");
-          });
-      })
-      .catch((err) => console.log(err));
+// --- Event Listeners ---
+browser.runtime.onMessage.addListener(handleMessage);
+browser.tabs.onUpdated.addListener(injectForegroundIfNeeded);
+
+browser.runtime.onInstalled.addListener(details => {
+  if (details.reason === "install") {
+    console.log("Extension installed.");
   }
 });
