@@ -69,7 +69,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     chrome.scripting
       .insertCSS({
         target: { tabId: tabId },
-        files: ["./assets/css/foreground_styles.css"],
+        files: ["./retriever/foreground_styles.css"],
       })
       .then(() => {
         console.log("INJECTED THE FOREGROUND STYLES.");
@@ -77,7 +77,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         chrome.scripting
           .executeScript({
             target: { tabId: tabId },
-            files: ["./foreground.js"],
+            files: ["./retriever/foreground.js"],
           })
           .then(() => {
             console.log("INJECTED THE FOREGROUND SCRIPT.");
